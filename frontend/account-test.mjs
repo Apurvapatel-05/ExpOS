@@ -45,6 +45,14 @@ try {
   await page.reload();
   await page.getByText("buyer dashboard", { exact: true }).waitFor();
   await button("Sign out");
+  for (const role of ["Supplier", "Admin"]) {
+    await page.getByText(role, { exact: true }).click();
+    await credentials(password);
+    await button("Sign in");
+    await page.getByText(/does not have the selected role/).waitFor();
+    assert.ok(page.url().endsWith("/login"));
+  }
+  await page.getByText("Buyer", { exact: true }).click();
   await credentials("incorrect-password");
   await button("Sign in");
   await page.getByText("Email or password is incorrect.").waitFor();

@@ -116,6 +116,19 @@ async function accounts(db, action, d, res, host) {
     );
   } else if (!existing || !timingSafeEqual(digest, existing.password_hash))
     reject("Email or password is incorrect.");
+  if (action === "login") {
+    const profile = (
+      await db.query("select role from public.businesses where id=$1", [id])
+    ).rows[0];
+    if (
+      profile
+        ? profile.role !== d.role
+        : !["buyer", "supplier"].includes(d.role)
+    )
+      reject(
+        "This account does not have the selected role. Choose your assigned role.",
+      );
+  }
   const token = randomBytes(32).toString("hex");
   await db.query(
     "insert into auth.sessions values($1,$2,now()+interval '7 days')",

@@ -1,6 +1,15 @@
 ﻿import { useState, useEffect } from "react";
 import { Link, Navigate, useNavigate, useLocation } from "react-router-dom";
-import { Eye, EyeOff, Package, MessagesSquare, Store } from "lucide-react";
+import {
+  Eye,
+  EyeOff,
+  ShoppingBag,
+  Factory,
+  ShieldCheck,
+  Package,
+  MessagesSquare,
+  Store,
+} from "lucide-react";
 import {
   Logo,
   ThemeToggle,
@@ -200,13 +209,59 @@ function Form({ fields = "", values = {}, submit, title, children }) {
     </form>
   );
 }
+const signInRoles = [
+  ["buyer", "Buyer", ShoppingBag],
+  ["supplier", "Supplier", Factory],
+  ["admin", "Admin", ShieldCheck],
+];
+
+async function signIn(credentials, role) {
+  if (local) return localAccount("login", { ...credentials, role });
+  // Keep a candidate session out of the workspace until the stored role matches.
+  const candidate = createClient(url, key, {
+    auth: {
+      storageKey: "expos-role-check",
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+  });
+  const { user, session } = checked(
+    await candidate.auth.signInWithPassword(credentials),
+  );
+  try {
+    const profile = checked(
+      await candidate
+        .from("businesses")
+        .select("role")
+        .eq("id", user.id)
+        .maybeSingle(),
+    );
+    if (profile ? profile.role !== role : role === "admin")
+      throw Error(
+        "This account does not have the selected role. Choose your assigned role.",
+      );
+    checked(
+      await db.auth.setSession({
+        access_token: session.access_token,
+        refresh_token: session.refresh_token,
+      }),
+    );
+  } catch (error) {
+    await candidate.auth.signOut({ scope: "local" });
+    throw error;
+  }
+}
 function Auth({
-  admin = false,
+  initialRole = "buyer",
+  onSignIn,
   register,
   forgot = false,
   reset = false,
   valid = false,
 }) {
+  const [role, chooseRole] = useState(initialRole);
+  const signingIn = !register && !forgot && !reset;
   const [done, finish] = useState(false);
   const heading = forgot
     ? "Forgot password?"
@@ -235,9 +290,35 @@ function Auth({
           <Link className="auth-back" to="/">
             ← Back to ExpOS
           </Link>
-          <h1>{admin ? "Administrator sign in" : heading}</h1>
-          {admin && (
-            <p>Use the account assigned to review buyers and suppliers.</p>
+          <h1>{heading}</h1>
+          {signingIn && (
+            <>
+              <fieldset className="role-select">
+                <legend>Sign in as</legend>
+                <div>
+                  {signInRoles.map(([value, label, Icon]) => (
+                    <label key={value}>
+                      <input
+                        type="radio"
+                        name="sign-in-role"
+                        value={value}
+                        checked={role === value}
+                        onChange={() => chooseRole(value)}
+                      />
+                      <span>
+                        <Icon size={18} aria-hidden="true" />
+                        {label}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              {role === "admin" && (
+                <p className="role-note">
+                  Only assigned administrators can review businesses.
+                </p>
+              )}
+            </>
           )}
           {!db && !local ? (
             <p>Account services are unavailable. Please try again later.</p>
@@ -295,22 +376,21 @@ function Auth({
             )
           ) : (
             <Form
+              key={role}
               fields="email password"
               title={register ? "Register" : "Sign in"}
               submit={async (d) => {
-                if (local)
-                  return localAccount(register ? "register" : "login", d);
-                if (register) {
-                  checked(
-                    await db.auth.signUp({
-                      ...d,
-                      options: { emailRedirectTo: location.origin + "/app" },
-                    }),
-                  );
-                  set(
-                    "Check your inbox to verify your email, then complete your business profile.",
-                  );
-                } else checked(await db.auth.signInWithPassword(d));
+                if (!register) return onSignIn(d, role);
+                if (local) return localAccount("register", d);
+                checked(
+                  await db.auth.signUp({
+                    ...d,
+                    options: { emailRedirectTo: location.origin + "/app" },
+                  }),
+                );
+                set(
+                  "Check your inbox to verify your email, then complete your business profile.",
+                );
               }}
             />
           )}
@@ -336,10 +416,14 @@ function Auth({
                     <br />
                   </>
                 )}
-                {register ? "Already have an account? " : "New to ExpOS? "}
-                <Link to={register ? "/login" : "/register"}>
-                  {register ? "Sign in" : "Create account"}
-                </Link>
+                {role !== "admin" && (
+                  <>
+                    {register ? "Already have an account? " : "New to ExpOS? "}
+                    <Link to={register ? "/login" : "/register"}>
+                      {register ? "Sign in" : "Create account"}
+                    </Link>
+                  </>
+                )}
               </>
             )}{" "}
           </div>
@@ -354,7 +438,8 @@ function Auth({
   );
 }
 export default function App() {
-  const { pathname: path } = useLocation();
+  const { pathname: path, search } = useLocation();
+  const [selectedRole, selectRole] = useState("buyer");
   const [recovering, recover] = useState(recovery);
   const [user, set] = useState(db || local ? undefined : null);
   useEffect(() => {
@@ -390,17 +475,27 @@ export default function App() {
   }
   if (["/", "/about"].includes(path)) return <Landing />;
   if (user === undefined) return <p>Loading account…</p>;
+  if (!user && path === "/admin")
+    return <Navigate replace to="/login?role=admin" />;
   if (!user)
     return (
       <Auth
-        admin={path === "/admin"}
-        key={path}
+        initialRole={
+          signInRoles.find(
+            ([v]) => v === new URLSearchParams(search).get("role"),
+          )?.[0] || "buyer"
+        }
+        onSignIn={async (d, role) => {
+          selectRole(role);
+          await signIn(d, role);
+        }}
+        key={path + search}
         register={path === "/register"}
       />
     );
   if (["/login", "/register"].includes(path))
     return <Navigate replace to="/app" />;
-  return <Workspace key={user} user={user} />;
+  return <Workspace key={user} user={user} selectedRole={selectedRole} />;
 }
 async function upload(file, folder, bucket = "private") {
   const path = folder + "/" + crypto.randomUUID();
@@ -429,7 +524,7 @@ const imageSrc = (path) =>
   local
     ? "/__market/image?path=" + encodeURIComponent(path)
     : db.storage.from("catalog").getPublicUrl(path).data.publicUrl;
-function Workspace({ user }) {
+function Workspace({ user, selectedRole }) {
   const [data, set] = useState(null),
     [error, fail] = useState(""),
     [offline, warn] = useState(false);
@@ -585,6 +680,9 @@ function Workspace({ user }) {
           <>
             <h2>Complete your business profile</h2>
             <Form
+              values={{
+                role: selectedRole === "supplier" ? "supplier" : "buyer",
+              }}
               fields="company country role"
               title="Create profile"
               submit={(d) => run("join", d)}
