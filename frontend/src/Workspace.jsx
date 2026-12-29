@@ -299,42 +299,27 @@ function Auth({
             ← Back to ExpOS
           </Link>
           <h1>{heading}</h1>
-          {adminSignup && (
-            <p>
-              Use the email and invitation code from the site owner. If you
-              already have an ExpOS account, sign in as Admin with your existing
-              password to accept your invitation.
-            </p>
-          )}
           {signingIn && (
-            <>
-              <fieldset className="role-select">
-                <legend>Sign in as</legend>
-                <div>
-                  {signInRoles.map(([value, label, Icon]) => (
-                    <label key={value}>
-                      <input
-                        type="radio"
-                        name="sign-in-role"
-                        value={value}
-                        checked={role === value}
-                        onChange={() => chooseRole(value)}
-                      />
-                      <span>
-                        <Icon size={18} aria-hidden="true" />
-                        {label}
-                      </span>
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
-              {role === "admin" && (
-                <p className="role-note">
-                  Use your existing password if the site owner has authorized
-                  your email.
-                </p>
-              )}
-            </>
+            <fieldset className="role-select">
+              <legend>Sign in as</legend>
+              <div>
+                {signInRoles.map(([value, label, Icon]) => (
+                  <label key={value}>
+                    <input
+                      type="radio"
+                      name="sign-in-role"
+                      value={value}
+                      checked={role === value}
+                      onChange={() => chooseRole(value)}
+                    />
+                    <span>
+                      <Icon size={18} aria-hidden="true" />
+                      {label}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
           )}
           {!db && !local ? (
             <p>Account services are unavailable. Please try again later.</p>
@@ -393,34 +378,10 @@ function Auth({
           ) : (
             <Form
               key={role}
-              fields={
-                adminSignup
-                  ? "email invitation_code password"
-                  : "email password"
-              }
+              fields="email password"
               title={register ? "Register" : "Sign in"}
               submit={async (d) => {
                 if (!register) return onSignIn(d, role);
-                if (adminSignup) {
-                  if (local)
-                    throw Error(
-                      "Use the hosted ExpOS site to accept admin invitations.",
-                    );
-                  if (
-                    !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(
-                      d.invitation_code,
-                    ) ||
-                    !checked(
-                      await db.rpc("check_admin_invite", {
-                        address: d.email,
-                        invitation: d.invitation_code,
-                      }),
-                    )
-                  )
-                    throw Error(
-                      "Check your invited email and code. Invitations expire after 24 hours.",
-                    );
-                }
                 if (local) return localAccount("register", d);
                 checked(
                   await db.auth.signUp({
@@ -431,11 +392,16 @@ function Auth({
                 );
                 set(
                   adminSignup
-                    ? "Verify your email and accept the invitation, or sign in as Admin if your account already exists."
+                    ? "Verify your email, then sign in as Admin. Only email addresses authorized by the site owner can access admin tools."
                     : "Check your inbox to verify your email, then complete your business profile.",
                 );
               }}
             />
+          )}
+          {adminSignup && !notice && (
+            <p className="role-note">
+              Admin access requires an authorized email address.
+            </p>
           )}
           <p role="status">{notice}</p>
           <div className="auth-switch">
@@ -459,20 +425,15 @@ function Auth({
                     <br />
                   </>
                 )}
-                {role === "admin" ? (
-                  <Link
-                    to={register ? "/login?role=admin" : "/register?role=admin"}
-                  >
-                    {register ? "Sign in as Admin" : "Create admin account"}
-                  </Link>
-                ) : (
-                  <>
-                    {register ? "Already have an account? " : "New to ExpOS? "}
-                    <Link to={register ? "/login" : "/register"}>
-                      {register ? "Sign in" : "Create account"}
-                    </Link>
-                  </>
-                )}
+                {register ? "Already have an account? " : "New to ExpOS? "}
+                <Link
+                  to={
+                    (register ? "/login" : "/register") +
+                    (role === "admin" ? "?role=admin" : "")
+                  }
+                >
+                  {register ? "Sign in" : "Create account"}
+                </Link>
               </>
             )}{" "}
           </div>

@@ -27,6 +27,28 @@ const credentials = async (pass) => {
 };
 page.setDefaultTimeout(30000);
 try {
+  await page.goto("http://127.0.0.1:55222/login");
+  for (const role of ["Supplier", "Admin"]) {
+    await page.getByText(role, { exact: true }).click();
+    assert.deepEqual(
+      await page
+        .locator("form input")
+        .evaluateAll((inputs) => inputs.map((i) => i.name)),
+      ["email", "password"],
+    );
+    await page.getByText("Forgot password?", { exact: true }).waitFor();
+    await page.getByText("New to ExpOS?", { exact: false }).waitFor();
+  }
+  await page.getByRole("link", { name: "Create account" }).click();
+  await page.getByRole("heading", { name: "Create admin account" }).waitFor();
+  assert.deepEqual(
+    await page
+      .locator("form input")
+      .evaluateAll((inputs) => inputs.map((i) => i.name)),
+    ["email", "password"],
+  );
+  await page.getByRole("link", { name: "Sign in", exact: true }).click();
+  assert.ok(await page.getByRole("radio", { name: "Admin" }).isChecked());
   await page.goto("http://127.0.0.1:55222/register");
   await credentials(password);
   const fonts = await page.evaluate(() =>

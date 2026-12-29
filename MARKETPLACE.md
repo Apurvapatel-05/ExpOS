@@ -19,14 +19,14 @@ The Vite middleware in frontend/local-market.mjs reuses the PostgreSQL schema bo
 
 ### Administrator invitations
 
-A trusted database owner can invite a specific email in the Supabase SQL editor. Confirm the intended recipient before running this statement and share the returned code privately.
+A trusted database owner can invite a specific email in the Supabase SQL editor. Confirm the intended recipient before running this statement and notify them privately.
 
 ```sql
 insert into public.admin_invitations(email) values(lower('REPLACE_WITH_APPROVED_EMAIL'))
-returning code, expires_at;
+returning expires_at;
 ```
 
-New users choose Admin > Create admin account, enter their invited email, code and password, verify their mailbox and accept the invitation. Existing users sign in under Admin with their existing credentials. The verified email must match the invitation. Invitations expire in 24 hours and are consumed once. To revoke an outstanding invitation, delete its admin_invitations row. To revoke an accepted grant, delete the corresponding admin_access row. Legacy users with businesses.role = 'admin' retain their original access. The invitation flow requires hosted Supabase. Administrators cannot review their own documents.
+New users choose Admin > Create account, enter their invited email and password, verify their mailbox and accept the invitation. Existing users sign in under Admin with their existing credentials. The verified email must match the invitation. Invitations expire in 24 hours and are consumed once. To revoke an outstanding invitation, delete its admin_invitations row. To revoke an accepted grant, delete the corresponding admin_access row. Legacy users with businesses.role = 'admin' retain their original access. The invitation flow requires hosted Supabase. Administrators cannot review their own documents.
  Editing the business profile resets verification. A supplier may list before approval. The marketplace provides a verified-only filter.
 
 ## Local development and deployment
