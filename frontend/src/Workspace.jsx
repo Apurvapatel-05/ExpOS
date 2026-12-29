@@ -17,6 +17,16 @@ import { createClient } from "@supabase/supabase-js";
 import { local, request, account as localAccount } from "./local";
 const url = import.meta.env.VITE_SUPABASE_URL,
   key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+const callback = new URLSearchParams(location.hash.slice(1));
+const recovery = callback.get("type") === "recovery";
+const expired =
+  callback.has("error") ||
+  new URLSearchParams(location.search).has("error_code");
+const localToken =
+  local && location.pathname === "/reset-password"
+    ? callback.get("token")
+    : null;
+if (localToken) history.replaceState(history.state, "", location.pathname);
 const db = url && key ? createClient(url, key) : null;
 const tables =
   "businesses products basket threads requests offers messages orders payments shipments documents".split(
@@ -128,7 +138,7 @@ function Form({ fields = "", values = {}, submit, title, children }) {
               <PasswordField
                 key={field}
                 attrs={attrs}
-                register={title === "Register"}
+                register={title !== "Sign in"}
               />
             );
           return (
@@ -190,7 +200,15 @@ function Form({ fields = "", values = {}, submit, title, children }) {
     </form>
   );
 }
-function Auth({ register }) {
+function Auth({ register, forgot = false, reset = false, valid = false }) {
+  const [done, finish] = useState(false);
+  const heading = forgot
+    ? "Forgot password?"
+    : reset
+      ? "Reset password"
+      : register
+        ? "Create account"
+        : "Welcome back";
   const [notice, set] = useState("");
   return (
     <div className="auth-page">
@@ -211,9 +229,61 @@ function Auth({ register }) {
           <Link className="auth-back" to="/">
             ← Back to ExpOS
           </Link>
-          <h1>{register ? "Create account" : "Welcome back"}</h1>
+          <h1>{heading}</h1>
           {!db && !local ? (
             <p>Account services are unavailable. Please try again later.</p>
+          ) : forgot ? (
+            <>
+              <p>Enter your account email to request a password reset link.</p>
+              <Form
+                fields="email"
+                title="Send reset link"
+                submit={async ({ email }) => {
+                  if (local) await request("forgot", { email });
+                  else
+                    checked(
+                      await db.auth.resetPasswordForEmail(email, {
+                        redirectTo: location.origin + "/app",
+                      }),
+                    );
+                  set(
+                    local
+                      ? "If an account exists, open the link in the local Vite terminal within 15 minutes."
+                      : "If an account exists, check your inbox for a password reset link.",
+                  );
+                }}
+              />
+            </>
+          ) : reset ? (
+            done ? (
+              <p role="status">
+                Password updated. Sign in with your new password.
+              </p>
+            ) : !valid ? (
+              <p role="alert">
+                This link is invalid or expired. Request another reset link.
+              </p>
+            ) : (
+              <>
+                <p>Choose a new password with at least 8 characters.</p>
+                <Form
+                  fields="password"
+                  title="Update password"
+                  submit={async ({ password }) => {
+                    if (local)
+                      await localAccount("reset", {
+                        password,
+                        token: localToken,
+                      });
+                    else {
+                      checked(await db.auth.updateUser({ password }));
+                      checked(await db.auth.signOut());
+                    }
+                    finish(true);
+                  }}
+                />
+              </>
+            )
           ) : (
             <Form
               fields="email password"
@@ -237,10 +307,32 @@ function Auth({ register }) {
           )}
           <p role="status">{notice}</p>
           <div className="auth-switch">
-            {register ? "Already have an account? " : "New to ExpOS? "}
-            <Link to={register ? "/login" : "/register"}>
-              {register ? "Sign in" : "Create account"}
-            </Link>
+            {forgot || reset ? (
+              <>
+                {reset && !done && (
+                  <>
+                    <Link to="/forgot-password">Request another link</Link>
+                    <br />
+                  </>
+                )}
+                <Link reloadDocument to="/login">
+                  Back to sign in
+                </Link>
+              </>
+            ) : (
+              <>
+                {!register && (
+                  <>
+                    <Link to="/forgot-password">Forgot password?</Link>
+                    <br />
+                  </>
+                )}
+                {register ? "Already have an account? " : "New to ExpOS? "}
+                <Link to={register ? "/login" : "/register"}>
+                  {register ? "Sign in" : "Create account"}
+                </Link>
+              </>
+            )}{" "}
           </div>
           {local && (
             <p className="local-note">
@@ -254,6 +346,7 @@ function Auth({ register }) {
 }
 export default function App() {
   const { pathname: path } = useLocation();
+  const [recovering, recover] = useState(recovery);
   const [user, set] = useState(db || local ? undefined : null);
   useEffect(() => {
     if (local) {
@@ -265,12 +358,27 @@ export default function App() {
       return () => window.removeEventListener("account", change);
     }
     if (db) {
-      const { data } = db.auth.onAuthStateChange((_, session) =>
-        set(session?.user.id || null),
-      );
+      const { data } = db.auth.onAuthStateChange((event, session) => {
+        if (event === "PASSWORD_RECOVERY") recover(true);
+        set(session?.user.id || null);
+      });
       return () => data.subscription.unsubscribe();
     }
   }, []);
+  if (path === "/forgot-password") return <Auth key="forgot" forgot />;
+  if (
+    path === "/reset-password" ||
+    ((recovering || expired) && ["/app", "/"].includes(path))
+  ) {
+    if (user === undefined) return <p>Checking reset link...</p>;
+    return (
+      <Auth
+        key="reset"
+        reset
+        valid={local ? !!localToken : !!user && recovering && !expired}
+      />
+    );
+  }
   if (["/", "/about"].includes(path)) return <Landing />;
   if (user === undefined) return <p>Loading account…</p>;
   if (!user) return <Auth key={path} register={path === "/register"} />;

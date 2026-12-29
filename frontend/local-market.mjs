@@ -37,20 +37,63 @@ async function open() {
  create policy view_catalog on storage.objects for select to authenticated using(bucket_id='catalog');`);
     });
   }
+  await db.exec(
+    "create table if not exists auth.recovery(account uuid primary key references auth.users, token text unique not null, expires timestamptz not null)",
+  );
   return db;
 }
 const attempts = [];
-async function accounts(db, action, d, res) {
+async function accounts(db, action, d, res, host) {
   const now = Date.now();
   while (attempts.length && attempts[0] < now - 60000) attempts.shift();
   if (attempts.length >= 25)
     reject("Too many attempts. Try again in one minute.");
   attempts.push(now);
+  if (action === "reset") {
+    if (
+      typeof d.password !== "string" ||
+      d.password.length < 8 ||
+      d.password.length > 256
+    )
+      reject("Use 8 to 256 characters for your password.");
+    const salt = randomBytes(16),
+      digest = await derive(d.password, salt, 64);
+    await db.transaction(async (tx) => {
+      const row = (
+        await tx.query(
+          "delete from auth.recovery where token=$1 and expires>now() returning account",
+          [hash(String(d.token))],
+        )
+      ).rows[0];
+      if (!row)
+        reject("This reset link is invalid or expired. Request a new one.");
+      await tx.query(
+        "update auth.users set salt=$1,password_hash=$2 where id=$3",
+        [salt, digest, row.account],
+      );
+      await tx.query("delete from auth.sessions where account=$1", [
+        row.account,
+      ]);
+    });
+    return null;
+  }
   const email = String(d.email || "")
     .trim()
     .toLowerCase();
   if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
     reject("Enter a valid email address.");
+  if (action === "forgot") {
+    const code = randomBytes(32).toString("hex");
+    const created = await db.query(
+      "insert into auth.recovery(account,token,expires) select id,$1,now()+interval '15 minutes' from auth.users where email=$2 on conflict(account) do update set token=excluded.token,expires=excluded.expires returning account",
+      [hash(code), email],
+    );
+    if (created.rows.length)
+      console.log(
+        "Local ExpOS reset: http://" + host + "/reset-password#token=" + code,
+      );
+    return null;
+  }
   if (
     typeof d.password !== "string" ||
     d.password.length < 8 ||
@@ -124,8 +167,8 @@ export function localMarket(server) {
       const bytes = Buffer.concat(chunks);
       const d =
         action === "upload" || image ? {} : JSON.parse(bytes.toString());
-      if (["register", "login"].includes(action))
-        return send(await accounts(db, action, d, res));
+      if (["register", "login", "forgot", "reset"].includes(action))
+        return send(await accounts(db, action, d, res, host));
       const token = hash(
         req.headers.cookie?.match(
           /(?:^|; )expos_session=([0-9a-f]{64})/,

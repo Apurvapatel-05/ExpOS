@@ -51,6 +51,41 @@ try {
   await credentials(password);
   await button("Sign in");
   await page.getByText("buyer dashboard", { exact: true }).waitFor();
+  await button("Sign out");
+  await page.getByText("Forgot password?", { exact: true }).click();
+  let link;
+  const log = console.log;
+  try {
+    console.log = (msg, ...args) => {
+      if (String(msg).startsWith("Local ExpOS reset: ")) link = msg.slice(19);
+      else log(msg, ...args);
+    };
+    await fill("email", email);
+    await button("Send reset link");
+    await page.getByText(/local Vite terminal/).waitFor();
+  } finally {
+    console.log = log;
+  }
+  assert.ok(link?.startsWith("http://127.0.0.1:55222/reset-password#token="));
+  const replacement = crypto.randomUUID();
+  await page.goto(link);
+  await fill("password", replacement);
+  await button("Update password");
+  await page.getByText(/Password updated/).waitFor();
+  await page.getByText("Back to sign in").click();
+  await credentials(password);
+  await button("Sign in");
+  await page.getByText("Email or password is incorrect.").waitFor();
+  await credentials(replacement);
+  await button("Sign in");
+  await page.getByText("buyer dashboard", { exact: true }).waitFor();
+  await button("Sign out");
+  await page.waitForURL("**/login");
+  await page.goto(link);
+  await fill("password", password);
+  await button("Update password");
+  await page.getByText(/invalid or expired/).waitFor();
+  console.log("One-time reset, old password rejection and new login passed");
   console.log(
     "Account creation, session persistence, logout, invalid password and login passed",
   );
