@@ -83,7 +83,7 @@ function Landing() {
       [ShieldCheck,'Verified Networks','Review business profiles and verification status.'],
       [MessagesSquare,'Private negotiations','Exchange documents and agree on quotations with trading partners.']
     ].map(([Icon,title,text])=><article key={title}><Icon/><h3>{title}</h3><p>{text}</p></article>)}</div></section>
-    <footer className="landing-footer"><Logo/><p>Connecting Global Trade with Intelligence.</p><span>© 2026 ExpOS</span></footer>
+    <footer className="landing-footer"><Logo/><Link className="auth-back" to="/admin">Admin sign in</Link><p>Connecting Global Trade with Intelligence.</p><span>© 2026 ExpOS</span></footer>
   </div>
 }
 

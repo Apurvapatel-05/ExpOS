@@ -27,7 +27,25 @@ await login(supplier);
 const path = supplier + "/documents/test";
 await call("document", { path });
 await db.exec(`insert into storage.objects values('private','${path}')`);
+await assert.rejects(call("review", { id: supplier, path, state: "approved" }));
+await login(buyer);
+const buyerPath = buyer + "/documents/check";
+await call("document", { path: buyerPath });
+await assert.rejects(call("review", { id: supplier, path, state: "approved" }));
 await login(admin);
+await call("review", { id: buyer, path: buyerPath, state: "rejected" });
+assert.equal(
+  (await rows("businesses")).find((b) => b.id === buyer).verified,
+  false,
+);
+await login(buyer);
+await call("document", { path: buyerPath });
+await login(admin);
+await call("review", { id: buyer, path: buyerPath, state: "approved" });
+assert.equal(
+  (await rows("businesses")).find((b) => b.id === buyer).verified,
+  true,
+);
 await call("review", { id: supplier, path, state: "approved" });
 await login(supplier);
 const data = {

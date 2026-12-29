@@ -200,7 +200,13 @@ function Form({ fields = "", values = {}, submit, title, children }) {
     </form>
   );
 }
-function Auth({ register, forgot = false, reset = false, valid = false }) {
+function Auth({
+  admin = false,
+  register,
+  forgot = false,
+  reset = false,
+  valid = false,
+}) {
   const [done, finish] = useState(false);
   const heading = forgot
     ? "Forgot password?"
@@ -229,7 +235,10 @@ function Auth({ register, forgot = false, reset = false, valid = false }) {
           <Link className="auth-back" to="/">
             ← Back to ExpOS
           </Link>
-          <h1>{heading}</h1>
+          <h1>{admin ? "Administrator sign in" : heading}</h1>
+          {admin && (
+            <p>Use the account assigned to review buyers and suppliers.</p>
+          )}
           {!db && !local ? (
             <p>Account services are unavailable. Please try again later.</p>
           ) : forgot ? (
@@ -381,7 +390,14 @@ export default function App() {
   }
   if (["/", "/about"].includes(path)) return <Landing />;
   if (user === undefined) return <p>Loading account…</p>;
-  if (!user) return <Auth key={path} register={path === "/register"} />;
+  if (!user)
+    return (
+      <Auth
+        admin={path === "/admin"}
+        key={path}
+        register={path === "/register"}
+      />
+    );
   if (["/login", "/register"].includes(path))
     return <Navigate replace to="/app" />;
   return <Workspace key={user} user={user} />;
@@ -541,6 +557,25 @@ function Workspace({ user }) {
       {offline && <p>Live updates disconnected. Refreshing every minute.</p>}
     </>
   );
+  if (data && page === "admin" && me?.role !== "admin")
+    return (
+      <section className="panel desk">
+        <Logo />
+        <h2>Administrator access required</h2>
+        <p>
+          This account cannot approve businesses. Sign in with your assigned
+          administrator account.
+        </p>
+        <div className="row">
+          <Link className="btn primary" to="/app">
+            My workspace
+          </Link>
+          <button className="btn ghost" onClick={logout}>
+            Sign out
+          </button>
+        </div>
+      </section>
+    );
   if (!me)
     return (
       <div className="panel desk">
@@ -554,7 +589,10 @@ function Workspace({ user }) {
               title="Create profile"
               submit={(d) => run("join", d)}
             />
-            <p>Your role is permanent.</p>
+            <p>
+              After creating your profile, submit your business document under
+              Profile for admin review. Your role is permanent.
+            </p>
           </>
         ) : (
           <p>Loading workspace…</p>
@@ -594,7 +632,7 @@ function Workspace({ user }) {
     edit: id ? "Edit product" : "Add product",
     suppliers: "Supplier directory",
     buyers: "Buyer directory",
-    admin: "Document review",
+    admin: "Buyer and supplier approvals",
     product: p?.name,
     company: account?.company,
   };
@@ -604,6 +642,7 @@ function Workspace({ user }) {
   function view() {
     switch (page) {
       case "app":
+        if (me.role === "admin") return <Navigate replace to="/admin" />;
         return (
           <>
             <div className="stats-grid">
@@ -635,7 +674,11 @@ function Workspace({ user }) {
               <p>
                 {me.verified
                   ? "Verified business"
-                  : "Business verification pending or not submitted"}
+                  : doc?.state === "pending"
+                    ? "Document submitted. Awaiting admin review."
+                    : doc?.state === "rejected"
+                      ? "Document rejected. Upload a replacement in Profile."
+                      : "Submit a business document in Profile for verification."}
               </p>
               <div className="row">
                 {link("/profile", "Manage profile")}
@@ -690,32 +733,14 @@ function Workspace({ user }) {
           </>
         );
       case "admin":
-        if (me.role === "admin")
-          return documents.length
-            ? documents.map((x) => (
-                <section className="panel" key={x.id}>
-                  <h3>
-                    {business(x.id)?.company} · {x.state}
-                  </h3>
-                  <p>
-                    {business(x.id)?.country} · {business(x.id)?.bio}
-                  </p>
-                  <div className="row">
-                    {btn("Download document", () => download(x.path))}
-                    {x.state === "pending" &&
-                      ["approved", "rejected"].map((state) => (
-                        <span key={state}>
-                          {btn(
-                            state === "approved" ? "Approve" : "Reject",
-                            () => run("review", { ...x, state }),
-                          )}
-                        </span>
-                      ))}
-                  </div>
-                </section>
-              ))
-            : "No submissions yet.";
-        break;
+        return me.role === "admin" ? (
+          <Approvals
+            businesses={businesses}
+            documents={documents}
+            run={run}
+            btn={btn}
+          />
+        ) : null;
       case "edit":
         if (supplier && (!id || p?.supplier === user))
           return (
@@ -1330,5 +1355,92 @@ function Indicators() {
         " Indicators unavailable."
       )}
     </section>
+  );
+}
+
+function Approvals({ businesses, documents, run, btn }) {
+  const [role, choose] = useState("");
+  const [status, filter] = useState("");
+  const labels = {
+    pending: "Pending review",
+    approved: "Approved",
+    rejected: "Rejected",
+    outdated: "Replacement needed",
+    missing: "Awaiting document",
+  };
+  const docs = new Map(documents.map((d) => [d.id, d]));
+  const rows = businesses
+    .filter((b) => b.role !== "admin")
+    .map((b) => ({
+      ...b,
+      doc: docs.get(b.id),
+      state: docs.get(b.id)?.state || "missing",
+    }));
+  const visible = rows
+    .filter(
+      (b) => (!role || b.role === role) && (!status || b.state === status),
+    )
+    .sort(
+      (a, b) =>
+        Number(b.state === "pending") - Number(a.state === "pending") ||
+        a.company.localeCompare(b.company),
+    );
+  return (
+    <>
+      <section className="panel">
+        <h2>
+          {rows.filter((b) => b.state === "pending").length} pending review
+        </h2>
+        <p>
+          Check the business details against the uploaded document before
+          approving. Rejected applicants can submit a replacement.
+        </p>
+        <div className="deal">
+          <label>
+            Business role
+            <select value={role} onChange={(e) => choose(e.target.value)}>
+              <option value="">All businesses</option>
+              <option value="buyer">Buyers</option>
+              <option value="supplier">Suppliers</option>
+            </select>
+          </label>
+          <label>
+            Verification status
+            <select value={status} onChange={(e) => filter(e.target.value)}>
+              <option value="">All statuses</option>
+              {Object.entries(labels).map(([v, text]) => (
+                <option key={v} value={v}>
+                  {text}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      </section>
+      {!visible.length && <p>No matching businesses.</p>}
+      {visible.map((b) => (
+        <section className="panel" key={b.id}>
+          <small>
+            {b.role} / {labels[b.state]}
+          </small>
+          <h2>{b.company}</h2>
+          <p>{b.country}</p>
+          {b.bio && <p>{b.bio}</p>}
+          {b.doc && (
+            <div className="row">
+              {btn("Download document", () => download(b.doc.path))}
+              {b.state === "pending" &&
+                ["approved", "rejected"].map((state) => (
+                  <span key={state}>
+                    {btn(state === "approved" ? "Approve" : "Reject", () =>
+                      run("review", { id: b.id, path: b.doc.path, state }),
+                    )}
+                  </span>
+                ))}
+            </div>
+          )}
+        </section>
+      ))}
+    </>
   );
 }
