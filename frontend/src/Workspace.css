@@ -148,3 +148,25 @@
 .auth-form a {
   color: var(--accent);
 }
+.auth-form .password-field {
+  display: grid;
+  gap: 7px;
+}
+.auth-form .deal .password-input input {
+  padding-right: 48px;
+}
+.password-input input::-ms-reveal {
+  display: none;
+}
+.auth-form .deal .password-input button {
+  width: 44px;
+  top: 0;
+  right: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+}
+.password-input button:hover,
+.password-input button:focus-visible {
+  color: var(--accent);
+}

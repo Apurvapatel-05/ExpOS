@@ -16,6 +16,14 @@ const button = (name) =>
 const credentials = async (pass) => {
   await fill("email", email);
   await fill("password", pass);
+  const field = page.locator("[name=password]");
+  assert.equal(await field.getAttribute("type"), "password");
+  await button("Show password");
+  assert.equal(await field.getAttribute("type"), "text");
+  assert.ok((await field.inputValue()) === pass);
+  await button("Hide password");
+  assert.equal(await field.getAttribute("type"), "password");
+  assert.ok((await field.inputValue()) === pass);
 };
 page.setDefaultTimeout(30000);
 try {

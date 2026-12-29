@@ -1,6 +1,6 @@
 ﻿import { useState, useEffect } from "react";
 import { Link, Navigate, useNavigate, useLocation } from "react-router-dom";
-import { Package, MessagesSquare, Store } from "lucide-react";
+import { Eye, EyeOff, Package, MessagesSquare, Store } from "lucide-react";
 import {
   Logo,
   ThemeToggle,
@@ -57,6 +57,34 @@ const labels = {
   bio: "Business description",
   delivery_date: "Delivery date",
 };
+function PasswordField({ attrs, register }) {
+  const [visible, setVisible] = useState(false);
+  const Icon = visible ? EyeOff : Eye;
+  const action = visible ? "Hide password" : "Show password";
+  return (
+    <div className="password-field">
+      <label htmlFor="account-password">Password</label>
+      <div className="password-input">
+        <input
+          {...attrs}
+          id="account-password"
+          type={visible ? "text" : "password"}
+          minLength={8}
+          autoComplete={register ? "new-password" : "current-password"}
+        />
+        <button
+          type="button"
+          aria-label={action}
+          title={action}
+          aria-controls="account-password"
+          onClick={() => setVisible((v) => !v)}
+        >
+          <Icon size={19} aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+  );
+}
 function Form({ fields = "", values = {}, submit, title, children }) {
   const [busy, set] = useState(false),
     [error, fail] = useState("");
@@ -95,6 +123,14 @@ function Form({ fields = "", values = {}, submit, title, children }) {
               defaultValue:
                 values[name] ?? (name === "currency" ? "USD" : undefined),
             };
+          if (name === "password")
+            return (
+              <PasswordField
+                key={field}
+                attrs={attrs}
+                register={title === "Register"}
+              />
+            );
           return (
             <label key={field}>
               {labels[name] || name.replaceAll("_", " ")}
@@ -119,7 +155,7 @@ function Form({ fields = "", values = {}, submit, title, children }) {
                       name,
                     )
                       ? "number"
-                      : ["email", "password"].includes(name)
+                      : name === "email"
                         ? name
                         : ["validity", "delivery_date"].includes(name)
                           ? "date"
@@ -140,16 +176,7 @@ function Form({ fields = "", values = {}, submit, title, children }) {
                         ? "[0-9]{6,10}"
                         : undefined
                   }
-                  autoComplete={
-                    name === "email"
-                      ? "email"
-                      : name === "password"
-                        ? title === "Register"
-                          ? "new-password"
-                          : "current-password"
-                        : undefined
-                  }
-                  minLength={name === "password" ? 8 : undefined}
+                  autoComplete={name === "email" ? "email" : undefined}
                 />
               )}
             </label>
