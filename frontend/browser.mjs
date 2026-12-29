@@ -93,6 +93,7 @@ export async function test(account) {
             expires_in: 3600,
           });
         try {
+          if (path === "/rest/v1/rpc/is_reviewer") return json(false);
           if (path === "/rest/v1/rpc/trade") {
             const { action, d } = req.postDataJSON();
             const result = await serial(() => rpc(action, d));

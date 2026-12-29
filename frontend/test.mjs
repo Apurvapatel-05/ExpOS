@@ -5,6 +5,13 @@ const db = new PGlite();
 const id = () => crypto.randomUUID();
 const [supplier, buyer, other, admin] = Array.from({ length: 4 }, id);
 await setup(db);
+await db.exec("alter table auth.users add column email text");
+await db.exec(
+  (await import("node:fs")).readFileSync(
+    "../supabase/migrations/202612300001_admin_access.sql",
+    "utf8",
+  ),
+);
 const login = (u) => db.exec(`set role authenticated;set test.uid='${u}'`);
 const call = async (action, d = {}) =>
   (await db.query("select trade($1,$2) id", [action, JSON.stringify(d)]))
@@ -32,8 +39,33 @@ await login(buyer);
 const buyerPath = buyer + "/documents/check";
 await call("document", { path: buyerPath });
 await assert.rejects(call("review", { id: supplier, path, state: "approved" }));
+await assert.rejects(
+  db.query("select review_document($1,$2,'approved')", [supplier, path]),
+);
+assert.equal(
+  (await db.query("select claim_admin_invite() ok")).rows[0].ok,
+  false,
+);
+await db.exec(
+  "reset role;update auth.users set email='person@example.test' where id='" +
+    supplier +
+    "'; insert into admin_invitations(email) values('person@example.test')",
+);
+await login(supplier);
+assert.equal(
+  (await db.query("select claim_admin_invite() ok")).rows[0].ok,
+  true,
+);
+await assert.rejects(
+  db.query("select review_document($1,$2,'approved')", [supplier, path]),
+);
+await db.query("select review_document($1,$2,'rejected')", [buyer, buyerPath]);
+assert.equal(
+  (await db.query("select role from businesses where id=$1", [supplier]))
+    .rows[0].role,
+  "supplier",
+);
 await login(admin);
-await call("review", { id: buyer, path: buyerPath, state: "rejected" });
 assert.equal(
   (await rows("businesses")).find((b) => b.id === buyer).verified,
   false,

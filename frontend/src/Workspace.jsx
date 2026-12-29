@@ -237,7 +237,12 @@ async function signIn(credentials, role) {
         .eq("id", user.id)
         .maybeSingle(),
     );
-    if (profile ? profile.role !== role : role === "admin")
+    if (role === "admin") {
+      if (!checked(await candidate.rpc("claim_admin_invite")))
+        throw Error(
+          "This account does not have admin access. Ask the site owner for an invitation or select your business role.",
+        );
+    } else if (profile && profile.role !== role)
       throw Error(
         "This account does not have the selected role. Choose your assigned role.",
       );
@@ -261,6 +266,7 @@ function Auth({
   valid = false,
 }) {
   const [role, chooseRole] = useState(initialRole);
+  const adminSignup = register && role === "admin";
   const signingIn = !register && !forgot && !reset;
   const [done, finish] = useState(false);
   const heading = forgot
@@ -268,7 +274,9 @@ function Auth({
     : reset
       ? "Reset password"
       : register
-        ? "Create account"
+        ? adminSignup
+          ? "Create admin account"
+          : "Create account"
         : "Welcome back";
   const [notice, set] = useState("");
   return (
@@ -291,6 +299,13 @@ function Auth({
             ← Back to ExpOS
           </Link>
           <h1>{heading}</h1>
+          {adminSignup && (
+            <p>
+              Use the email and invitation code from the site owner. If you
+              already have an ExpOS account, sign in as Admin with your existing
+              password to accept your invitation.
+            </p>
+          )}
           {signingIn && (
             <>
               <fieldset className="role-select">
@@ -315,7 +330,8 @@ function Auth({
               </fieldset>
               {role === "admin" && (
                 <p className="role-note">
-                  Only assigned administrators can review businesses.
+                  Use your existing password if the site owner has authorized
+                  your email.
                 </p>
               )}
             </>
@@ -377,19 +393,46 @@ function Auth({
           ) : (
             <Form
               key={role}
-              fields="email password"
+              fields={
+                adminSignup
+                  ? "email invitation_code password"
+                  : "email password"
+              }
               title={register ? "Register" : "Sign in"}
               submit={async (d) => {
                 if (!register) return onSignIn(d, role);
+                if (adminSignup) {
+                  if (local)
+                    throw Error(
+                      "Use the hosted ExpOS site to accept admin invitations.",
+                    );
+                  if (
+                    !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(
+                      d.invitation_code,
+                    ) ||
+                    !checked(
+                      await db.rpc("check_admin_invite", {
+                        address: d.email,
+                        invitation: d.invitation_code,
+                      }),
+                    )
+                  )
+                    throw Error(
+                      "Check your invited email and code. Invitations expire after 24 hours.",
+                    );
+                }
                 if (local) return localAccount("register", d);
                 checked(
                   await db.auth.signUp({
-                    ...d,
+                    email: d.email,
+                    password: d.password,
                     options: { emailRedirectTo: location.origin + "/app" },
                   }),
                 );
                 set(
-                  "Check your inbox to verify your email, then complete your business profile.",
+                  adminSignup
+                    ? "Verify your email and accept the invitation, or sign in as Admin if your account already exists."
+                    : "Check your inbox to verify your email, then complete your business profile.",
                 );
               }}
             />
@@ -416,7 +459,13 @@ function Auth({
                     <br />
                   </>
                 )}
-                {role !== "admin" && (
+                {role === "admin" ? (
+                  <Link
+                    to={register ? "/login?role=admin" : "/register?role=admin"}
+                  >
+                    {register ? "Sign in as Admin" : "Create admin account"}
+                  </Link>
+                ) : (
                   <>
                     {register ? "Already have an account? " : "New to ExpOS? "}
                     <Link to={register ? "/login" : "/register"}>
@@ -494,7 +543,9 @@ export default function App() {
       />
     );
   if (["/login", "/register"].includes(path))
-    return <Navigate replace to="/app" />;
+    return (
+      <Navigate replace to={selectedRole === "admin" ? "/admin" : "/app"} />
+    );
   return <Workspace key={user} user={user} selectedRole={selectedRole} />;
 }
 async function upload(file, folder, bucket = "private") {
@@ -533,13 +584,28 @@ function Workspace({ user, selectedRole }) {
   const nav = useNavigate(),
     { pathname } = useLocation();
   const [, page, id] = pathname.split("/");
-  const me = data?.businesses.find((b) => b.id === user);
+  const businessProfile = data?.businesses.find((b) => b.id === user);
+  const canReview = businessProfile?.role === "admin" || data?.reviewer;
+  const me =
+    businessProfile ||
+    (canReview
+      ? { id: user, role: "admin", company: "ExpOS", country: "Administration" }
+      : null);
   const unread =
     data?.messages.filter((m) => m.sender !== user && !m.read_at) || [];
   const pending = unread.filter((m) => m.thread === id).length;
   useEffect(() => {
     let active = true;
-    Promise.all(tables.map(async (t) => [t, await list(t)]))
+    Promise.all([
+      ...tables.map(async (t) => [t, await list(t)]),
+      ...(local
+        ? []
+        : [
+            db
+              .rpc("is_reviewer")
+              .then((result) => ["reviewer", checked(result)]),
+          ]),
+    ])
       .then((entries) => {
         if (active) set({ ...Object.fromEntries(entries), now: Date.now() });
       })
@@ -598,14 +664,14 @@ function Workspace({ user, selectedRole }) {
     };
   }, []);
   useEffect(() => {
-    if (!me?.id) return;
+    if (!businessProfile?.id) return;
     const beat = () => {
       if (!document.hidden) rpc("online").catch((e) => fail(e.message));
     };
     beat();
     const interval = setInterval(beat, 45000);
     return () => clearInterval(interval);
-  }, [me?.id]);
+  }, [businessProfile?.id]);
   useEffect(() => {
     if (pending && page === "messages" && !document.hidden)
       rpc("read", { id })
@@ -613,7 +679,16 @@ function Workspace({ user, selectedRole }) {
         .catch((e) => fail(e.message));
   }, [pending, page, id, data?.now]);
   async function run(action, d, path) {
-    const result = await rpc(action, d);
+    const result =
+      action === "review" && !local
+        ? checked(
+            await db.rpc("review_document", {
+              subject: d.id,
+              file_path: d.path,
+              decision: d.state,
+            }),
+          )
+        : await rpc(action, d);
     reload();
     if (path) nav(path + result);
     return result;
@@ -652,7 +727,7 @@ function Workspace({ user, selectedRole }) {
       {offline && <p>Live updates disconnected. Refreshing every minute.</p>}
     </>
   );
-  if (data && page === "admin" && me?.role !== "admin")
+  if (data && page === "admin" && !canReview)
     return (
       <section className="panel desk">
         <Logo />
@@ -679,6 +754,26 @@ function Workspace({ user, selectedRole }) {
         {data ? (
           <>
             <h2>Complete your business profile</h2>
+            {!local && (
+              <div>
+                Invited as an administrator?{" "}
+                <button
+                  className="btn ghost"
+                  onClick={() =>
+                    act(async () => {
+                      if (!checked(await db.rpc("claim_admin_invite")))
+                        throw Error(
+                          "No active invitation for this verified account.",
+                        );
+                      reload();
+                      nav("/admin");
+                    })
+                  }
+                >
+                  Accept admin invitation
+                </button>
+              </div>
+            )}
             <Form
               values={{
                 role: selectedRole === "supplier" ? "supplier" : "buyer",
@@ -831,9 +926,9 @@ function Workspace({ user, selectedRole }) {
           </>
         );
       case "admin":
-        return me.role === "admin" ? (
+        return canReview ? (
           <Approvals
-            businesses={businesses}
+            businesses={businesses.filter((b) => b.id !== user)}
             documents={documents}
             run={run}
             btn={btn}
@@ -949,7 +1044,12 @@ function Workspace({ user, selectedRole }) {
     return "Page unavailable.";
   }
   return (
-    <Layout profile={me} logout={logout} unread={unread.length}>
+    <Layout
+      canReview={canReview}
+      profile={me}
+      logout={logout}
+      unread={unread.length}
+    >
       <div className="desk">
         {notice}
         {title[page] && (

@@ -15,15 +15,19 @@ The Vite middleware in frontend/local-market.mjs reuses the PostgreSQL schema bo
 3. Enable email/password signup and **Confirm email**. Configure an SMTP sender you control for non-test delivery. Set Site URL to the intended application origin. Allow the exact redirect URLs `http://localhost:5173/app`, `http://127.0.0.1:5173/app` and `https://expos-seven.vercel.app/app` as appropriate. Add exact preview URLs only for deployments you trust. The default confirmation template must retain its confirmation link.
 4. Copy `frontend/.env.example` to `frontend/.env.local`. Set VITE_SUPABASE_URL to the project's HTTPS URL and VITE_SUPABASE_PUBLISHABLE_KEY to its publishable key. Never put the database password, secret key or service role key in a Vite variable. Restart Vite after configuring keys. The root .env.example belongs to the older Python prototype.
 5. Verify the catalog bucket is public and limited to JPEG, PNG and WebP up to 5 MiB each. The private bucket accepts the same formats and PDF up to 10 MiB. Ensure project limits allow these sizes. Catalog URLs remain public after archiving. Upload confidential material only through Profile or Messages.
-6. Register, confirm the emailed link and finish the company form. The business role is picked once, after verification. To provision an administrator, register a separate account, finish onboarding as a buyer and copy its UUID from Auth. Run the following in the SQL editor with that UUID substituted. Use a dedicated account without trades.
+6. Register, confirm the emailed link and finish the company form. The business role is picked once, after verification. Apply both migrations in timestamp order. The second migration adds invitation-only administrator access without replacing a user's trading role.
+
+### Administrator invitations
+
+A trusted database owner can invite a specific email in the Supabase SQL editor. Confirm the intended recipient before running this statement and share the returned code privately.
 
 ```sql
-update public.businesses set role='admin'
-where id='REPLACE_WITH_AUTH_USER_UUID'::uuid and role='buyer'
-returning id,company,role;
+insert into public.admin_invitations(email) values(lower('REPLACE_WITH_APPROVED_EMAIL'))
+returning code, expires_at;
 ```
 
-Refresh the workspace. Only the admin review screen can approve or reject submissions through the application. Editing the business profile resets verification. A supplier may list before approval. The marketplace provides a verified-only filter.
+New users choose Admin > Create admin account, enter their invited email, code and password, verify their mailbox and accept the invitation. Existing users sign in under Admin with their existing credentials. The verified email must match the invitation. Invitations expire in 24 hours and are consumed once. To revoke an outstanding invitation, delete its admin_invitations row. To revoke an accepted grant, delete the corresponding admin_access row. Legacy users with businesses.role = 'admin' retain their original access. The invitation flow requires hosted Supabase. Administrators cannot review their own documents.
+ Editing the business profile resets verification. A supplier may list before approval. The marketplace provides a verified-only filter.
 
 ## Local development and deployment
 

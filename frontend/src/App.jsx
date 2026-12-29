@@ -47,7 +47,7 @@ function ThemeToggle({sidebar=false}) {
   </button>
 }
 
-function Layout({children,profile,logout,unread}) {
+function Layout({children,profile,logout,unread,canReview}) {
   const location=useLocation()
   const [collapsed,setCollapsed]=useState(false)
 
@@ -55,6 +55,7 @@ function Layout({children,profile,logout,unread}) {
 ['Overview','/app',LayoutDashboard],['Global Markets','/markets',Globe2],['Marketplace','/marketplace',Store],
 ...(profile.role==='supplier'?[['My products','/products',Package],['Buyers','/buyers',Building2]]:profile.role==='buyer'?[['Cart & saved','/cart',Heart]]:[['Admin','/admin',Settings]]),
 ['Suppliers','/suppliers',Factory],['RFQs','/rfqs',FileText],['Messages ('+unread+')','/messages',MessagesSquare],['Orders','/orders',ClipboardCheck],['Profile','/profile',Settings]]
+  if(canReview&&profile.role!=='admin')nav.splice(1,0,['Admin','/admin',Settings])
   return <div className={`shell ${collapsed?'collapsed':''}`}>
     <aside>
       <Link to="/" aria-label="ExpOS home" className="brand-link"><Logo compact={collapsed}/></Link>
