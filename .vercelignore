@@ -1,0 +1,9 @@
+.venv/
+**/__pycache__/
+**/*.db*
+**/.env*
+frontend/node_modules/
+frontend/dist/
+
+.expos-local/
+.expos-auth-test/

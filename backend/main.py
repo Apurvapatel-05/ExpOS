@@ -3,15 +3,19 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 from sqlalchemy import Column, Integer, String, Float, Text, ForeignKey
 import hashlib
+import os
 import secrets
 from jose import jwt
 from datetime import datetime, timedelta
 from typing import Optional
 import random
 
-from database import Base, engine, get_db, SessionLocal
+if __package__:
+    from .database import Base, engine, get_db, SessionLocal
+else:
+    from database import Base, engine, get_db, SessionLocal
 
-SECRET = "local-expodemo-secret-change-me"
+SECRET = os.getenv("JWT_SECRET") or secrets.token_urlsafe(48)
 
 def hash_password(password):
     salt = secrets.token_hex(16)
@@ -132,11 +136,54 @@ app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http
 
 COUNTRIES = ["India","USA","China","UAE","Germany","UK","Japan","Australia","Canada","Singapore","Vietnam","Saudi Arabia","Bangladesh","France","South Korea"]
 CATEGORIES = ["Tissue & Paper","Textiles","Agriculture","Chemicals","Electronics","Machinery","Packaging","Construction"]
-PRODUCTS = ["Premium Facial Tissue","Virgin Kraft Paper","Organic Cotton Fabric","Basmati Rice","Industrial Adhesive","Solar Components","CNC Milling Machine","Corrugated Cartons","Ceramic Tiles","Polymer Granules","LED Modules","Wheat Flour","Medical Textiles","Food Packaging Film","Steel Sheets","Laboratory Glassware","Spare Parts","Insulation Panels","Coir Fiber","Recycled Paper"]
+PRODUCT_CATEGORIES = {
+    "Premium Facial Tissue": "Tissue & Paper",
+    "Virgin Kraft Paper": "Tissue & Paper",
+    "Organic Cotton Fabric": "Textiles",
+    "Basmati Rice": "Agriculture",
+    "Industrial Adhesive": "Chemicals",
+    "Solar Components": "Electronics",
+    "CNC Milling Machine": "Machinery",
+    "Corrugated Cartons": "Packaging",
+    "Ceramic Tiles": "Construction",
+    "Polymer Granules": "Chemicals",
+    "LED Modules": "Electronics",
+    "Wheat Flour": "Agriculture",
+    "Medical Textiles": "Textiles",
+    "Food Packaging Film": "Packaging",
+    "Steel Sheets": "Construction",
+    "Laboratory Glassware": "Laboratory Supplies",
+    "Spare Parts": "Machinery",
+    "Insulation Panels": "Construction",
+    "Coir Fiber": "Textiles",
+    "Recycled Paper": "Tissue & Paper",
+}
+PRODUCTS = list(PRODUCT_CATEGORIES)
+
+
+def demo_description(category):
+    return f"Export-ready synthetic {category.lower()} product for marketplace demonstration."
+
+
+def repair_demo_categories(db):
+    # Older demo databases assigned categories by row index, independent of product.
+    for name, category in PRODUCT_CATEGORIES.items():
+        for listing in db.query(Product).filter(Product.name == name, Product.category != category):
+            if listing.description == demo_description(listing.category):
+                listing.description = demo_description(category)
+                listing.category = category
+        db.query(Trade).filter(Trade.product == name, Trade.category != category).update(
+            {Trade.category: category}, synchronize_session=False
+        )
+
 
 def seed():
     db = SessionLocal()
-    if db.query(User).count(): db.close(); return
+    if db.query(User).count():
+        with db:
+            repair_demo_categories(db)
+            db.commit()
+        return
     users = [
         User(name="Demo Buyer", email="buyer@expos.demo", password_hash=hash_password("buyer123"), role="Buyer", company="Apex Retail GmbH"),
         User(name="Demo Supplier", email="supplier@expos.demo", password_hash=hash_password("supplier123"), role="Supplier", company="Evergreen Exports"),
@@ -145,9 +192,10 @@ def seed():
     db.add_all(users)
     random.seed(42)
     for i in range(30):
-        cat = CATEGORIES[i % len(CATEGORIES)]
+        name = PRODUCTS[i % len(PRODUCTS)]
+        cat = PRODUCT_CATEGORIES[name]
         country = COUNTRIES[i % len(COUNTRIES)]
-        db.add(Product(name=PRODUCTS[i % len(PRODUCTS)], category=cat, hs_code=f"{4800+i:04d}", supplier=f"{country} Trade House {i+1}", country=country, price=round(random.uniform(1.2,920),2), currency="USD", moq=100+i*10, capacity=f"{500+i*25} units/month", lead_time=f"{10+i%20} days", verification="Verified" if i%3 else "Pending", description=f"Export-ready synthetic {cat.lower()} product for marketplace demonstration."))
+        db.add(Product(name=name, category=cat, hs_code=f"{4800+i:04d}", supplier=f"{country} Trade House {i+1}", country=country, price=round(random.uniform(1.2,920),2), currency="USD", moq=100+i*10, capacity=f"{500+i*25} units/month", lead_time=f"{10+i%20} days", verification="Verified" if i%3 else "Pending", description=demo_description(cat)))
     for i in range(30):
         db.add(Buyer(company=f"Buyer {i+1} {COUNTRIES[i%15]} Pvt Ltd", country=COUNTRIES[i%15], required_product=PRODUCTS[i%20], score=70+i%30, verification="Verified" if i%4 else "Pending Verification"))
         db.add(Supplier(company=f"{COUNTRIES[i%15]} Supply Co. {i+1}", country=COUNTRIES[i%15], category=CATEGORIES[i%8], capacity=f"{1000+i*50} units/month", experience=3+i%12, score=72+i%28, verification="Verified" if i%3 else "Under Review"))
@@ -157,7 +205,8 @@ def seed():
         exp = COUNTRIES[(i*5+3)%15]
         if imp == exp: exp = COUNTRIES[(i*5+4)%15]
         price = round(random.uniform(1.5,180),2)
-        db.add(Trade(product=PRODUCTS[i%20], category=CATEGORIES[i%8], hs_code=f"{4800+i%20:04d}", importing_country=imp, exporting_country=exp, year=2024+(i//12)%2, month=month, import_value=round(random.uniform(300000,8500000),2), export_value=round(random.uniform(280000,8200000),2), unit_price=price, growth=round(random.uniform(-8,24),1)))
+        name = PRODUCTS[i % len(PRODUCTS)]
+        db.add(Trade(product=name, category=PRODUCT_CATEGORIES[name], hs_code=f"{4800+i%20:04d}", importing_country=imp, exporting_country=exp, year=2024+(i//12)%2, month=month, import_value=round(random.uniform(300000,8500000),2), export_value=round(random.uniform(280000,8200000),2), unit_price=price, growth=round(random.uniform(-8,24),1)))
     for i in range(20):
         db.add(RFQ(buyer_id=1+(i%30), product=PRODUCTS[i%20], quantity=100*(i+1), unit="units", target_price=round(random.uniform(2,150),2), destination=COUNTRIES[i%15], status=["Open","In Review","Quoted","Closed"][i%4], timeline=f"{15+i%30} days"))
     for i in range(30):

@@ -1,0 +1,1199 @@
+﻿import { useState, useEffect } from "react";
+import { Link, Navigate, useNavigate, useLocation } from "react-router-dom";
+import { Package, MessagesSquare, Store } from "lucide-react";
+import {
+  Logo,
+  ThemeToggle,
+  Layout,
+  PageHeader,
+  StatCard,
+  Dashboard,
+  Markets,
+  Landing,
+} from "./App";
+import TradeAtlas from "./TradeAtlas";
+import "./Workspace.css";
+import { createClient } from "@supabase/supabase-js";
+import { local, request, account as localAccount } from "./local";
+const url = import.meta.env.VITE_SUPABASE_URL,
+  key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+const db = url && key ? createClient(url, key) : null;
+const tables =
+  "businesses products basket threads requests offers messages orders payments shipments documents".split(
+    " ",
+  );
+const rpc = async (action, d = {}) =>
+  local
+    ? request("trade", { action, d })
+    : checked(await db.rpc("trade", { action, d }));
+function checked({ data, error }) {
+  if (error) throw error;
+  return data;
+}
+async function list(table) {
+  if (local) return request("list", { table });
+  const rows = [];
+  for (;;) {
+    const page = checked(
+      await db
+        .from(table)
+        .select("*")
+        .order("id")
+        .range(rows.length, rows.length + 499),
+    );
+    rows.push(...page);
+    if (page.length < 500) return rows;
+  }
+}
+const labels = {
+  hs: "HS code",
+  moq: "Minimum order quantity",
+  capacity: "Production capacity",
+  lead_days: "Delivery lead time (days)",
+  origin: "Country of origin",
+  price: "Unit price",
+  terms: "Shipping terms",
+  validity: "Valid through",
+  bio: "Business description",
+  delivery_date: "Delivery date",
+};
+function Form({ fields = "", values = {}, submit, title, children }) {
+  const [busy, set] = useState(false),
+    [error, fail] = useState("");
+  return (
+    <form
+      className="deal"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const form = e.currentTarget;
+        if (busy) return;
+        set(true);
+        fail("");
+        try {
+          const d = Object.fromEntries(
+            [...new FormData(form)]
+              .filter(([, v]) => typeof v === "string" && v.trim())
+              .map(([k, v]) => [k, k === "password" ? v : v.trim()]),
+          );
+          await submit(d, form);
+          form.reset();
+        } catch (err) {
+          fail(err.message);
+        } finally {
+          set(false);
+        }
+      }}
+    >
+      {fields
+        .split(" ")
+        .filter(Boolean)
+        .map((field) => {
+          const name = field.replace("?", ""),
+            attrs = {
+              name,
+              required: !field.includes("?"),
+              defaultValue:
+                values[name] ?? (name === "currency" ? "USD" : undefined),
+            };
+          return (
+            <label key={field}>
+              {labels[name] || name.replaceAll("_", " ")}
+              {name === "role" || name === "terms" ? (
+                <select {...attrs}>
+                  {(name === "role"
+                    ? ["buyer", "supplier"]
+                    : ["FOB", "CIF", "EXW"]
+                  ).map((v) => (
+                    <option key={v}>{v}</option>
+                  ))}
+                </select>
+              ) : ["description", "bio", "specifications", "body"].includes(
+                  name,
+                ) ? (
+                <textarea {...attrs} rows="3" />
+              ) : (
+                <input
+                  {...attrs}
+                  type={
+                    ["quantity", "price", "stock", "moq", "lead_days"].includes(
+                      name,
+                    )
+                      ? "number"
+                      : ["email", "password"].includes(name)
+                        ? name
+                        : ["validity", "delivery_date"].includes(name)
+                          ? "date"
+                          : "text"
+                  }
+                  min={
+                    name === "price"
+                      ? 0.0001
+                      : ["stock", "lead_days"].includes(name)
+                        ? 0
+                        : 1
+                  }
+                  step={name === "price" ? 0.0001 : 1}
+                  pattern={
+                    name === "currency"
+                      ? "[A-Z]{3}"
+                      : name === "hs"
+                        ? "[0-9]{6,10}"
+                        : undefined
+                  }
+                  autoComplete={
+                    name === "email"
+                      ? "email"
+                      : name === "password"
+                        ? title === "Register"
+                          ? "new-password"
+                          : "current-password"
+                        : undefined
+                  }
+                  minLength={name === "password" ? 8 : undefined}
+                />
+              )}
+            </label>
+          );
+        })}
+      {children}
+      {error && <p role="alert">{error}</p>}
+      <button className="btn primary" disabled={busy}>
+        {busy ? "Working…" : title}
+      </button>
+    </form>
+  );
+}
+function Auth({ register }) {
+  const [notice, set] = useState("");
+  return (
+    <div className="auth-page">
+      <div className="auth-brand">
+        <Link to="/">
+          <Logo />
+        </Link>
+        <h2>
+          Global trade,
+          <br />
+          made intelligent.
+        </h2>
+        <TradeAtlas />
+      </div>
+      <div className="auth-form-wrap">
+        <section className="auth-form">
+          <ThemeToggle />
+          <Link className="auth-back" to="/">
+            ← Back to ExpOS
+          </Link>
+          <h1>{register ? "Create account" : "Welcome back"}</h1>
+          {!db && !local ? (
+            <p>Account services are unavailable. Please try again later.</p>
+          ) : (
+            <Form
+              fields="email password"
+              title={register ? "Register" : "Sign in"}
+              submit={async (d) => {
+                if (local)
+                  return localAccount(register ? "register" : "login", d);
+                if (register) {
+                  checked(
+                    await db.auth.signUp({
+                      ...d,
+                      options: { emailRedirectTo: location.origin + "/app" },
+                    }),
+                  );
+                  set(
+                    "Check your inbox to verify your email, then complete your business profile.",
+                  );
+                } else checked(await db.auth.signInWithPassword(d));
+              }}
+            />
+          )}
+          <p role="status">{notice}</p>
+          <div className="auth-switch">
+            {register ? "Already have an account? " : "New to ExpOS? "}
+            <Link to={register ? "/login" : "/register"}>
+              {register ? "Sign in" : "Create account"}
+            </Link>
+          </div>
+          {local && (
+            <p className="local-note">
+              Local accounts stay on this computer. Email verification is off.
+            </p>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
+export default function App() {
+  const { pathname: path } = useLocation();
+  const [user, set] = useState(db || local ? undefined : null);
+  useEffect(() => {
+    if (local) {
+      const change = (e) => set(e.detail);
+      window.addEventListener("account", change);
+      request("session")
+        .then(set)
+        .catch(() => set(null));
+      return () => window.removeEventListener("account", change);
+    }
+    if (db) {
+      const { data } = db.auth.onAuthStateChange((_, session) =>
+        set(session?.user.id || null),
+      );
+      return () => data.subscription.unsubscribe();
+    }
+  }, []);
+  if (["/", "/about"].includes(path)) return <Landing />;
+  if (user === undefined) return <p>Loading account…</p>;
+  if (!user) return <Auth key={path} register={path === "/register"} />;
+  if (["/login", "/register"].includes(path))
+    return <Navigate replace to="/app" />;
+  return <Workspace key={user} user={user} />;
+}
+async function upload(file, folder, bucket = "private") {
+  const path = folder + "/" + crypto.randomUUID();
+  if (local)
+    await request("upload?" + new URLSearchParams({ path, bucket }), {}, file);
+  else checked(await db.storage.from(bucket).upload(path, file));
+  return path;
+}
+async function download(path) {
+  const blob = local
+    ? await request("download", { path })
+    : checked(await db.storage.from("private").download(path));
+  save(
+    blob,
+    "ExpOS-" + path.split("/").pop() + "." + (blob.type.split("/")[1] || "bin"),
+  );
+}
+function save(blob, name) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+}
+const imageSrc = (path) =>
+  local
+    ? "/__market/image?path=" + encodeURIComponent(path)
+    : db.storage.from("catalog").getPublicUrl(path).data.publicUrl;
+function Workspace({ user }) {
+  const [data, set] = useState(null),
+    [error, fail] = useState(""),
+    [offline, warn] = useState(false);
+  const [revision, refresh] = useState(0);
+  const reload = () => refresh((i) => i + 1);
+  const nav = useNavigate(),
+    { pathname } = useLocation();
+  const [, page, id] = pathname.split("/");
+  const me = data?.businesses.find((b) => b.id === user);
+  const unread =
+    data?.messages.filter((m) => m.sender !== user && !m.read_at) || [];
+  const pending = unread.filter((m) => m.thread === id).length;
+  useEffect(() => {
+    let active = true;
+    Promise.all(tables.map(async (t) => [t, await list(t)]))
+      .then((entries) => {
+        if (active) set({ ...Object.fromEntries(entries), now: Date.now() });
+      })
+      .catch((e) => {
+        if (active) fail(e.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [revision]);
+  useEffect(() => {
+    let timer;
+    if (local) {
+      const interval = setInterval(() => {
+        if (!document.hidden) reload();
+      }, 4000);
+      return () => clearInterval(interval);
+    }
+    const channel = db.channel("workspace");
+    for (const table of tables)
+      channel.on(
+        "postgres_changes",
+        { event: "*", schema: "public", table },
+        (change) => {
+          if (table === "businesses" && change.eventType === "UPDATE") {
+            set(
+              (old) =>
+                old && {
+                  ...old,
+                  now: Date.now(),
+                  businesses: old.businesses.map((b) =>
+                    b.id === change.new.id ? change.new : b,
+                  ),
+                },
+            );
+            return;
+          }
+          if (!timer)
+            timer = setTimeout(() => {
+              timer = null;
+              reload();
+            }, 180);
+        },
+      );
+    channel.subscribe((status) => {
+      warn(status !== "SUBSCRIBED");
+      if (status === "SUBSCRIBED") reload();
+    });
+    const fallback = setInterval(reload, 60000);
+    document.addEventListener("visibilitychange", reload);
+    return () => {
+      clearTimeout(timer);
+      clearInterval(fallback);
+      document.removeEventListener("visibilitychange", reload);
+      db.removeChannel(channel);
+    };
+  }, []);
+  useEffect(() => {
+    if (!me?.id) return;
+    const beat = () => {
+      if (!document.hidden) rpc("online").catch((e) => fail(e.message));
+    };
+    beat();
+    const interval = setInterval(beat, 45000);
+    return () => clearInterval(interval);
+  }, [me?.id]);
+  useEffect(() => {
+    if (pending && page === "messages" && !document.hidden)
+      rpc("read", { id })
+        .then(reload)
+        .catch((e) => fail(e.message));
+  }, [pending, page, id, data?.now]);
+  async function run(action, d, path) {
+    const result = await rpc(action, d);
+    reload();
+    if (path) nav(path + result);
+    return result;
+  }
+  async function act(fn) {
+    fail("");
+    try {
+      await fn();
+    } catch (e) {
+      fail(e.message);
+      window.scrollTo(0, 0);
+    }
+  }
+  const logout = () =>
+    act(async () => {
+      if (local) await localAccount("logout");
+      else checked(await db.auth.signOut({ scope: "local" }));
+      nav("/login");
+    });
+  const notice = (
+    <>
+      {error && (
+        <div role="alert">
+          {error}{" "}
+          <button
+            className="btn ghost"
+            onClick={() => {
+              fail("");
+              reload();
+            }}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+      {offline && <p>Live updates disconnected. Refreshing every minute.</p>}
+    </>
+  );
+  if (!me)
+    return (
+      <div className="panel desk">
+        <Logo />
+        {notice}
+        {data ? (
+          <>
+            <h2>Complete your business profile</h2>
+            <Form
+              fields="company country role"
+              title="Create profile"
+              submit={(d) => run("join", d)}
+            />
+            <p>Your role is permanent.</p>
+          </>
+        ) : (
+          <p>Loading workspace…</p>
+        )}
+        <button className="btn ghost" onClick={logout}>
+          Sign out
+        </button>
+      </div>
+    );
+  const { businesses, products, orders, basket, documents } = data;
+  const business = (k) => businesses.find((b) => b.id === k);
+  const buyer = me.role === "buyer",
+    supplier = me.role === "supplier";
+  const btn = (label, fn) => (
+    <button className="btn ghost" onClick={() => act(fn)}>
+      {label}
+    </button>
+  );
+  const link = (to, label) => (
+    <Link className="btn ghost" to={to}>
+      {label}
+    </Link>
+  );
+  const own = products.filter((p) => p.supplier === user);
+  const doc = documents.find((x) => x.id === user);
+  const p = products.find((x) => x.id === id);
+  const account = business(id);
+  const title = {
+    app: me.role + " dashboard",
+    profile: "Business profile",
+    marketplace: "Marketplace",
+    products: "My products",
+    cart: "Cart & saved products",
+    orders: "Order history",
+    messages: "Messages",
+    rfqs: "Requests for quotation",
+    edit: id ? "Edit product" : "Add product",
+    suppliers: "Supplier directory",
+    buyers: "Buyer directory",
+    admin: "Document review",
+    product: p?.name,
+    company: account?.company,
+  };
+  const directory = businesses.filter(
+    (x) => x.role === (page === "buyers" ? "buyer" : "supplier"),
+  );
+  function view() {
+    switch (page) {
+      case "app":
+        return (
+          <>
+            <div className="stats-grid">
+              <StatCard
+                label="Orders"
+                value={orders.length}
+                icon={Package}
+                change="All statuses"
+              />
+              <StatCard
+                label="Unread"
+                value={unread.length}
+                icon={MessagesSquare}
+                change="Incoming messages"
+              />
+              <StatCard
+                label={supplier ? "My listings" : "Published listings"}
+                value={
+                  supplier
+                    ? own.length
+                    : products.filter((x) => x.published).length
+                }
+                icon={Store}
+                change="Marketplace"
+              />
+            </div>
+            <section className="panel">
+              <h2>{me.company}</h2>
+              <p>
+                {me.verified
+                  ? "Verified business"
+                  : "Business verification pending or not submitted"}
+              </p>
+              <div className="row">
+                {link("/profile", "Manage profile")}
+                {supplier
+                  ? link("/edit", "Add product")
+                  : buyer
+                    ? link("/marketplace", "Find products")
+                    : link("/admin", "Review documents")}
+                {link("/orders", "Orders")}
+                {link("/messages", "Inbox")}
+              </div>
+            </section>
+            <Dashboard />
+          </>
+        );
+      case "markets":
+        return (
+          <>
+            <Indicators />
+            <Markets />
+          </>
+        );
+      case "profile":
+        return (
+          <>
+            <section className="panel">
+              <Form
+                fields="company country bio?"
+                values={me}
+                submit={(d) => run("profile", d)}
+                title="Save & reset verification"
+              />
+            </section>
+            <section className="panel">
+              <h3>Business document · {doc?.state || "Not submitted"}</h3>
+              <Form
+                title="Submit for review"
+                submit={async (_, form) =>
+                  run("document", {
+                    path: await upload(form.file.files[0], user + "/documents"),
+                  })
+                }
+              >
+                <input
+                  required
+                  type="file"
+                  name="file"
+                  accept="application/pdf,image/png,image/jpeg,image/webp"
+                />
+              </Form>
+            </section>
+          </>
+        );
+      case "admin":
+        if (me.role === "admin")
+          return documents.length
+            ? documents.map((x) => (
+                <section className="panel" key={x.id}>
+                  <h3>
+                    {business(x.id)?.company} · {x.state}
+                  </h3>
+                  <p>
+                    {business(x.id)?.country} · {business(x.id)?.bio}
+                  </p>
+                  <div className="row">
+                    {btn("Download document", () => download(x.path))}
+                    {x.state === "pending" &&
+                      ["approved", "rejected"].map((state) => (
+                        <span key={state}>
+                          {btn(
+                            state === "approved" ? "Approve" : "Reject",
+                            () => run("review", { ...x, state }),
+                          )}
+                        </span>
+                      ))}
+                  </div>
+                </section>
+              ))
+            : "No submissions yet.";
+        break;
+      case "edit":
+        if (supplier && (!id || p?.supplier === user))
+          return (
+            <Editor key={id} product={p} user={user} run={run} nav={nav} />
+          );
+        break;
+      case "buyers":
+      case "suppliers":
+        return directory.length
+          ? directory.map((b) => (
+              <section className="panel" key={b.id}>
+                {link("/company/" + b.id, b.company)} · {b.country}{" "}
+                {b.verified && "✓ Verified"}
+              </section>
+            ))
+          : "No businesses yet.";
+      case "company":
+        if (!account) break;
+        return (
+          <>
+            <section className="panel">
+              <h3>
+                {account.country} ·{" "}
+                {account.verified ? "Verified" : "Unverified"}
+              </h3>
+              <p>{account.bio}</p>
+            </section>
+            {account.role === "supplier" && (
+              <Catalog
+                {...{
+                  products: products.filter(
+                    (x) => x.supplier === id && x.published,
+                  ),
+                  business,
+                  link,
+                }}
+              />
+            )}
+          </>
+        );
+      case "marketplace":
+      case "products":
+      case "cart":
+        return (
+          <>
+            {page === "products" && supplier && link("/edit", "Add product")}
+            <Catalog
+              key={page}
+              {...{
+                products:
+                  page === "products"
+                    ? own
+                    : products.filter((x) => x.published),
+                business,
+                link,
+                basket,
+                cart: page === "cart",
+              }}
+            />
+          </>
+        );
+      case "product":
+        if (p)
+          return (
+            <Detail
+              key={id}
+              {...{
+                p,
+                me,
+                run,
+                link,
+                btn,
+                nav,
+                company: business(p.supplier),
+                item: basket.find((x) => x.product === id),
+              }}
+            />
+          );
+        break;
+      case "messages":
+      case "rfqs":
+        return (
+          <Inbox
+            key={id}
+            {...{
+              data,
+              business,
+              link,
+              btn,
+              run,
+              id,
+              user,
+              unread,
+              buyer,
+              page,
+            }}
+          />
+        );
+      case "orders":
+        return orders.length
+          ? [...orders]
+              .sort(newest)
+              .map((o) => (
+                <Order key={o.id} {...{ o, data, buyer, run, btn, business }} />
+              ))
+          : "No orders yet.";
+    }
+    return "Page unavailable.";
+  }
+  return (
+    <Layout profile={me} logout={logout} unread={unread.length}>
+      <div className="desk">
+        {notice}
+        {title[page] && (
+          <PageHeader
+            title={title[page]}
+            subtitle={me.company + " · " + me.country}
+          />
+        )}
+        {view()}
+      </div>
+    </Layout>
+  );
+}
+
+function Editor({ product, user, run, nav }) {
+  const [original] = useState(product);
+  return (
+    <section className="panel">
+      <Form
+        fields="name category hs origin description specifications price currency moq unit stock capacity certifications? lead_days"
+        values={original}
+        title="Publish product"
+        submit={async (d, form) => {
+          const files = Array.from(form.photos.files);
+          if (files.length > 8) throw Error("Choose up to eight images");
+          const images = files.length
+            ? await Promise.all(
+                files.map((file) => upload(file, user, "catalog")),
+              )
+            : original?.images || [];
+          const id = await run("publish", {
+            ...d,
+            images,
+            id: original?.id,
+            version: original?.version,
+          });
+          nav("/product/" + id);
+        }}
+      >
+        <label>
+          Product images · replaces existing photos
+          <input
+            type="file"
+            multiple
+            name="photos"
+            accept="image/jpeg,image/png,image/webp"
+          />
+        </label>
+      </Form>
+    </section>
+  );
+}
+function Catalog({ products, business, link, basket, cart }) {
+  const [f, set] = useState({});
+  const props = (k) => ({
+    value: f[k] || "",
+    onChange: (e) => set({ ...f, [k]: e.target.value }),
+  });
+  const item = (p) => basket?.find((x) => x.product === p.id);
+  const rows = products.filter(
+    (p) =>
+      (!cart || item(p)?.saved || item(p)?.quantity) &&
+      [p.name, p.description, p.hs, business(p.supplier)?.company]
+        .join(" ")
+        .toLowerCase()
+        .includes((f.search || "").toLowerCase()) &&
+      ["category", "origin", "currency"].every((k) => !f[k] || p[k] === f[k]) &&
+      (!f.min || p.price >= +f.min) &&
+      (!f.max || p.price <= +f.max) &&
+      (!f.verified || business(p.supplier)?.verified),
+  );
+  return (
+    <>
+      <div className="deal panel">
+        <input placeholder="Search products or HS code" {...props("search")} />
+        {["category", "origin", "currency"].map((k) => (
+          <select key={k} aria-label={k} {...props(k)}>
+            <option value="">All · {k}</option>
+            {[...new Set(products.map((p) => p[k]))].sort().map((v) => (
+              <option key={v}>{v}</option>
+            ))}
+          </select>
+        ))}
+        {["min", "max"].map((k) => (
+          <input
+            key={k}
+            type="number"
+            min="0"
+            placeholder={k + " price"}
+            {...props(k)}
+          />
+        ))}
+        <label>
+          <input
+            type="checkbox"
+            onChange={(e) => set({ ...f, verified: e.target.checked })}
+          />
+          Verified suppliers only
+        </label>
+      </div>
+      <div className="tiles">
+        {!rows.length && "No matching products."}
+        {rows.map((p) => (
+          <article className="panel" key={p.id}>
+            {p.images[0] && (
+              <img loading="lazy" src={imageSrc(p.images[0])} alt={p.name} />
+            )}
+            <small>
+              {p.category} · {p.origin}
+            </small>
+            <h2>{p.name}</h2>
+            <p>
+              {business(p.supplier)?.company}{" "}
+              {business(p.supplier)?.verified && "✓ Verified"}
+            </p>
+            <strong>
+              {p.currency} {p.price} / {p.unit}
+            </strong>
+            <p>
+              Minimum {p.moq} · {p.stock} available
+            </p>
+            {!p.published && "Archived "}
+            {item(p)?.saved && "Saved · "}
+            {!!item(p)?.quantity && "Cart × " + item(p).quantity + " "}
+            {link("/product/" + p.id, "View product")}
+          </article>
+        ))}
+      </div>
+    </>
+  );
+}
+function Detail({ p, me, run, link, btn, nav, company, item }) {
+  const id = p.id;
+  const [token] = useState(() => crypto.randomUUID());
+  return (
+    <>
+      <section className="panel">
+        <div className="tiles">
+          {p.images.map((path) => (
+            <img key={path} src={imageSrc(path)} alt={p.name} />
+          ))}
+        </div>
+        <h2>
+          {p.currency} {p.price} / {p.unit}
+        </h2>
+        {link(
+          "/company/" + p.supplier,
+          company?.company + (company?.verified ? " ✓ Verified" : ""),
+        )}
+        <p>{p.description}</p>
+        <div className="tiles">
+          {[
+            "category",
+            "origin",
+            "hs",
+            "specifications",
+            "moq",
+            "stock",
+            "capacity",
+            "certifications",
+            "lead_days",
+          ].map((k) => (
+            <div key={k}>
+              <small>{labels[k] || k}</small>
+              <p>{p[k] || String(p[k] ?? "—")}</p>
+            </div>
+          ))}
+        </div>
+        {me.id === p.supplier && (
+          <div className="row">
+            {link("/edit/" + id, "Edit & publish")}
+            {p.published &&
+              btn("Archive", async () => {
+                await run("archive", { id });
+                nav("/products");
+              })}
+          </div>
+        )}
+      </section>
+      {me.role === "buyer" && (
+        <>
+          <section className="panel">
+            <div className="row">
+              {btn("Contact supplier", () =>
+                run("contact", { id }, "/messages/"),
+              )}
+              {btn(item?.saved ? "Unsave" : "Save product", () =>
+                run("save", { id }),
+              )}
+              {!!item?.quantity &&
+                btn("Remove from cart", () => run("cart", { id, quantity: 0 }))}
+            </div>
+            <Form
+              values={{ quantity: item?.quantity || p.moq }}
+              fields="quantity"
+              title={item?.quantity ? "Update cart" : "Add to cart"}
+              submit={(d) => run("cart", { id, ...d })}
+            />
+          </section>
+          <details className="panel">
+            <summary>Request quotation</summary>
+            <Form
+              fields="quantity destination specifications delivery"
+              values={{ quantity: p.moq }}
+              title="Send request"
+              submit={(d) => run("rfq", { id, ...d }, "/messages/")}
+            />
+          </details>
+          <details className="panel">
+            <summary>Place order</summary>
+            <Form
+              key={p.version}
+              fields="quantity destination terms"
+              values={{ quantity: item?.quantity || p.moq }}
+              title={
+                "Order at " + p.currency + " " + p.price + " per " + p.unit
+              }
+              submit={async (d) => {
+                await run("buy", { ...d, id, token, version: p.version });
+                nav("/orders");
+              }}
+            />
+          </details>
+        </>
+      )}
+    </>
+  );
+}
+const newest = (a, b) => b.created.localeCompare(a.created);
+const date = (v) => new Date(v).toLocaleString();
+function Inbox({
+  data,
+  business,
+  link,
+  btn,
+  run,
+  id,
+  user,
+  unread,
+  buyer,
+  page,
+}) {
+  const nav = useNavigate();
+  const { threads, products, messages, requests, offers } = data;
+  const thread = threads.find((t) => t.id === id);
+  const peer = (t) => business(buyer ? t.supplier : t.buyer);
+  const list = threads.filter(
+    (t) => page !== "rfqs" || requests.some((r) => r.thread === t.id),
+  );
+  return (
+    <>
+      <div className="row">
+        {list.map((t) => (
+          <div key={t.id}>
+            {link(
+              "/messages/" + t.id,
+              peer(t)?.company +
+                " · " +
+                (products.find((p) => p.id === t.product)?.name || "Archived") +
+                " (" +
+                unread.filter((m) => m.thread === t.id).length +
+                " unread)",
+            )}
+          </div>
+        ))}
+        {!list.length
+          ? "No conversations here yet."
+          : !thread && "Choose a conversation."}
+      </div>
+      {thread && (
+        <>
+          <section className="panel">
+            <h2>{peer(thread)?.company}</h2>
+            <small>
+              {data.now - Date.parse(peer(thread)?.seen) < 90000
+                ? "Online recently"
+                : "Away"}
+            </small>
+            {messages
+              .filter((m) => m.thread === id)
+              .sort(newest)
+              .reverse()
+              .map((m) => (
+                <article
+                  key={m.id}
+                  className={"bubble " + (m.sender === user ? "mine" : "")}
+                >
+                  <small>
+                    {business(m.sender)?.company} · {date(m.created)}{" "}
+                    {m.sender === user &&
+                      (m.read_at ? "· Read " + date(m.read_at) : "· Sent")}
+                  </small>
+                  <p>{m.body}</p>
+                  {m.attachment &&
+                    btn("Download attachment", () => download(m.attachment))}
+                </article>
+              ))}
+            <Form
+              fields="body?"
+              title="Send"
+              submit={async (d, form) => {
+                const file = form.file.files[0];
+                if (!file && !d.body)
+                  throw Error("Write a message or attach a file");
+                await run("send", {
+                  id,
+                  ...d,
+                  path: file ? await upload(file, user + "/" + id) : undefined,
+                });
+              }}
+            >
+              <label>
+                Image or PDF
+                <input
+                  name="file"
+                  type="file"
+                  accept="application/pdf,image/png,image/jpeg,image/webp"
+                />
+              </label>
+            </Form>
+          </section>
+          {requests
+            .filter((r) => r.thread === id)
+            .sort(newest)
+            .map((r) => (
+              <section key={r.id} className="panel">
+                <h3>
+                  RFQ · {r.quantity} to {r.destination} · {r.state}
+                </h3>
+                <p>
+                  {r.specifications} · {r.delivery} · {date(r.created)}
+                </p>
+                {offers
+                  .filter((q) => q.request === r.id)
+                  .sort(newest)
+                  .map((q) => (
+                    <article className="bubble" key={q.id}>
+                      <strong>
+                        {q.currency} {q.price} per unit · {q.terms} · {q.state}
+                      </strong>
+                      <p>
+                        Delivery {q.delivery} · Valid through {q.validity}
+                      </p>
+                      {buyer && q.state === "open" && (
+                        <div className="row">
+                          {btn("Accept & order", async () => {
+                            await run("accept", { id: q.id, token: q.id });
+                            nav("/orders");
+                          })}
+                          {btn("Reject", () => run("reject", { id: q.id }))}
+                        </div>
+                      )}
+                    </article>
+                  ))}
+                {!buyer && r.state === "open" && (
+                  <Form
+                    fields="price currency terms delivery_date validity"
+                    title="Send or revise quote"
+                    submit={(d) =>
+                      run("quote", {
+                        ...d,
+                        delivery: d.delivery_date,
+                        id: r.id,
+                      })
+                    }
+                  />
+                )}
+              </section>
+            ))}
+        </>
+      )}
+    </>
+  );
+}
+function Order({ o, data, buyer, run, btn, business }) {
+  const id = o.id,
+    s = o.status;
+  const ship = data.shipments.find((x) => x.id === id),
+    pay = data.payments.find((x) => x.id === id);
+  const next = buyer
+    ? { pending: ["cancelled"], delivered: ["completed"] }
+    : {
+        pending: ["confirmed", "cancelled"],
+        confirmed: ["processing"],
+        shipped: ["delivered"],
+      };
+  return (
+    <section className="panel">
+      <small>
+        {id} · {date(o.created)}
+      </small>
+      <h2>
+        {o.snapshot.product.name} × {o.quantity} · {s}
+      </h2>
+      <strong>
+        {o.currency} {o.total} · {o.snapshot.terms} · {o.snapshot.destination}
+      </strong>
+      <p>{business(buyer ? o.supplier : o.buyer)?.company}</p>
+      {ship && (
+        <p>
+          Supplier tracking · {ship.provider} · {ship.tracking}
+        </p>
+      )}
+      {pay && (
+        <p>
+          Sandbox simulation recorded {date(pay.created)} · No money transferred
+        </p>
+      )}
+      <div className="row">
+        {btn("Download summary", () =>
+          save(
+            new Blob(
+              [JSON.stringify({ ...o, shipment: ship, payment: pay }, null, 2)],
+              { type: "application/json" },
+            ),
+            "ExpOS-" + id + ".json",
+          ),
+        )}
+        {next[s]?.map((state) => (
+          <span key={state}>
+            {btn(
+              state === "cancelled"
+                ? buyer
+                  ? "Cancel"
+                  : "Reject"
+                : state === "confirmed"
+                  ? "Accept order"
+                  : "Mark " + state,
+              () => run("advance", { id, state }),
+            )}
+          </span>
+        ))}
+        {buyer &&
+          !pay &&
+          ["confirmed", "processing", "shipped", "delivered"].includes(s) &&
+          btn("Simulate sandbox payment · no charge", () => run("pay", { id }))}
+      </div>
+      {!buyer && s === "processing" && (
+        <Form
+          fields="provider tracking"
+          title="Mark shipped"
+          submit={(d) => run("advance", { ...d, id, state: "shipped" })}
+        />
+      )}
+    </section>
+  );
+}
+function Indicators() {
+  const [country, set] = useState("IND"),
+    [rows, load] = useState(null);
+  useEffect(() => {
+    let active = true;
+
+    Promise.all(
+      ["NE.EXP.GNFS.CD", "NE.IMP.GNFS.CD"].map(async (code) => {
+        const res = await fetch(
+          "https://api.worldbank.org/v2/country/" +
+            country +
+            "/indicator/" +
+            code +
+            "?format=json&per_page=12",
+        );
+        const row = (await res.json())[1].find((x) => x.value != null);
+        return row.date + " · USD " + Number(row.value).toLocaleString();
+      }),
+    )
+      .then((x) => {
+        if (active) load(x);
+      })
+      .catch(() => {
+        if (active) load([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [country]);
+  return (
+    <section className="panel">
+      <h2>World Bank · Goods and services</h2>
+      <select
+        value={country}
+        onChange={(e) => {
+          load(null);
+          set(e.target.value);
+        }}
+      >
+        {"IND USA CHN ARE DEU GBR JPN AUS CAN SGP VNM SAU BGD FRA KOR"
+          .split(" ")
+          .map((c) => (
+            <option key={c}>{c}</option>
+          ))}
+      </select>
+      {rows === null ? (
+        " Loading indicators…"
+      ) : rows.length ? (
+        <>
+          <p>Exports · {rows[0]}</p>
+          <p>Imports · {rows[1]}</p>
+        </>
+      ) : (
+        " Indicators unavailable."
+      )}
+    </section>
+  );
+}

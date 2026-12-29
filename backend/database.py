@@ -1,7 +1,14 @@
+import os
+import tempfile
+from pathlib import Path
+
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, declarative_base
 
-engine = create_engine("sqlite:///./expos.db", connect_args={"check_same_thread": False})
+db_path = Path(__file__).with_name("expos.db")
+if os.getenv("VERCEL"):
+    db_path = Path(tempfile.mkdtemp()) / "expos.db"
+engine = create_engine(f"sqlite:///{db_path}", connect_args={"check_same_thread": False})
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
